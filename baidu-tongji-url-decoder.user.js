@@ -2,7 +2,9 @@
 // @name         百度统计 URL 解码（百分号编码 → 中文）
 // @name:zh-CN   百度统计 URL 解码
 // @namespace    doubao/baidu-tongji-url-decoder
-// @version      1.0.0
+// @version      1.0.1
+// @updateURL    https://raw.githubusercontent.com/vuens/userscripts/main/baidu-tongji-url-decoder.user.js
+// @downloadURL  https://raw.githubusercontent.com/vuens/userscripts/main/baidu-tongji-url-decoder.user.js
 // @description  在百度统计各报表里自动把 %E4%BA%91%E8%AE%A1%E7%AE%97 这类百分号编码的链接还原成中文，鼠标悬停可看原始 URL
 // @author       Doubao
 // @match        https://tongji.baidu.com/*

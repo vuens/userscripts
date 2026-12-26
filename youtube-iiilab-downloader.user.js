@@ -2,7 +2,9 @@
 // @name         YouTube 解析下载 + 字幕（iiiLab / 原生字幕轨）
 // @name:zh-CN   YouTube 解析下载 + 字幕
 // @namespace    doubao/youtube-iiilab-downloader
-// @version      1.4.5
+// @version      1.4.6
+// @updateURL    https://raw.githubusercontent.com/vuens/userscripts/main/youtube-iiilab-downloader.user.js
+// @downloadURL  https://raw.githubusercontent.com/vuens/userscripts/main/youtube-iiilab-downloader.user.js
 // @description  在 YouTube 视频页「订阅」按钮右侧注入下载入口：解析各清晰度视频/音频直链，可下载字幕（SRT / VTT），并能把分轨的视频+音轨在浏览器本地合并下载（mp4 与 webm 双轨，不转码）
 // @author       Doubao
 // @match        https://www.youtube.com/*
