@@ -28,6 +28,7 @@ YouTube 的 4K / 2K 只提供 VP9 视频 + Opus 音频两条独立流，部分 m
 ## 实现要点
 
 - 直链由 iiiLab（youtube.iiilab.com）解析，约 6 小时有效并绑定当前出口 IP，过期重开面板即可
+- 签名密钥不写在脚本里：首次解析时抓站点前端 bundle，按 数组.map(atob).join('') 同一规则还原，缓存 24 小时
 - 大文件走 Range 断点续传，服务器忽略 Range 时整段兜底
 - mp4 合并按 `moof` 切分重组 `track_ID` 与 `trun` 时间轴；webm 合并重建 EBML `Tracks` 后按 Timecode 交错 Cluster，样本字节不动
 - 字幕读播放器里的 `captionTracks`，`baseUrl&fmt=json3` 取数据，本地转 SRT / VTT
@@ -45,6 +46,7 @@ MIT
 
 ## 更新日志
 
+- **1.4.5** 签名密钥改为运行时从站点前端 bundle 解析（脚本里不再硬编码），缓存 24 小时；接口回 422 自动清缓存重取
 - **1.4.3** 面板分「视频 / 音频」「字幕」两个页签（默认视频）；无字幕时页签标「（无）」；面板加宽到 448px、行内按钮收窄，清晰度描述不再截断
 - **1.4.2** 4K / 2K 的 VP9+Opus 支持合并下载（输出 webm）；原合并按钮改名「合并下载」，点击后视频与音轨并行下载
 - **1.2.0** 新增字幕导出（原生 captionTracks，本地转 SRT / VTT）

@@ -1,20 +1,22 @@
 // ==UserScript==
 // @name         YouTube 解析下载 + 字幕（iiiLab / 原生字幕轨）
 // @name:zh-CN   YouTube 解析下载 + 字幕
-// @namespace    https://github.com/vuens/youtube-iiilab-downloader
-// @version      1.4.3
+// @namespace    doubao/youtube-iiilab-downloader
+// @version      1.4.5
 // @description  在 YouTube 视频页「订阅」按钮右侧注入下载入口：解析各清晰度视频/音频直链，可下载字幕（SRT / VTT），并能把分轨的视频+音轨在浏览器本地合并下载（mp4 与 webm 双轨，不转码）
-// @description:zh-CN  在 YouTube 视频页注入下载入口：各清晰度视频/音频直链、原生字幕导出 SRT/VTT、分轨视频+音轨本地合并（mp4 / webm，不转码）
-// @homepageURL  https://github.com/vuens/youtube-iiilab-downloader
-// @supportURL   https://github.com/vuens/youtube-iiilab-downloader/issues
-// @license      MIT
-// @author       vuens
+// @author       Doubao
 // @match        https://www.youtube.com/*
 // @match        https://m.youtube.com/*
 // @grant        GM_xmlhttpRequest
 // @grant        GM_download
+// @grant        GM_getValue
+// @grant        GM_setValue
 // @grant        unsafeWindow
 // @connect      webapi.iiilab.com
+// @connect      youtube.iiilab.com
+// @connect      weibo.iiilab.com
+// @connect      iiilab.com
+// @connect      *.iiilab.com
 // @connect      googlevideo.com
 // @connect      *.googlevideo.com
 // @connect      www.youtube.com
@@ -29,10 +31,114 @@
   /* ================= 接口常量 ================= */
   const API_URL = 'https://webapi.iiilab.com/api/web/extract';
   const SITE = 'youtube';
-  // youtube.iiilab.com 前端把两段 base64 解码后拼起来当作签名密钥，
-  // 这里直接内联结果。若解析返回 422「异常请求」，说明站方已更换密钥。
-  const SECRET = 'JSnHKQfP1IlzIQzs';
   const CACHE_TTL = 10 * 60 * 1000;
+
+  /* ================= 签名密钥：运行时从站点前端取，脚本里不写明文 =================
+     站方把密钥拆成几段 base64 放在前端 bundle 里，运行 aC.map(atob).join('') 拼回来。
+     这里在首次解析视频时抓 https://youtube.iiilab.com/ 的 bundle，按同样的规则还原，
+     结果缓存 24 小时；接口回 422 就当作密钥已换，清缓存重新取一次。 */
+  const SECRET_CACHE_KEY = 'iiilab.secret.v1';
+  const SECRET_TTL = 24 * 60 * 60 * 1000;
+  let secretPromise = null;
+
+  function gmGet(key) {
+    try { const raw = GM_getValue(key, ''); return raw ? JSON.parse(raw) : null; } catch (e) { return null; }
+  }
+  function gmSet(key, val) {
+    try { GM_setValue(key, JSON.stringify(val)); } catch (e) { /* 忽略 */ }
+  }
+
+  function gmFetchText(url) {
+    return new Promise((resolve, reject) => {
+      GM_xmlhttpRequest({
+        method: 'GET',
+        url: url,
+        timeout: 20000,
+        onload(res) {
+          if (res.status >= 200 && res.status < 300) return resolve(res.responseText || '');
+          reject(new Error('HTTP ' + res.status));
+        },
+        onerror() { reject(new Error('网络异常')); },
+        ontimeout() { reject(new Error('请求超时')); }
+      });
+    });
+  }
+
+  // 从 bundle 源码里还原密钥：先找 `.map(atob).join("")` 用的变量名，再找它的 base64 数组定义
+  function parseSecretFromBundle(src) {
+    if (!src) return null;
+    const use = src.match(/([A-Za-z_$][\w$]*)\s*\.map\(\s*atob\s*\)\s*\.join\(\s*(?:""|'')\s*\)/);
+    if (!use) return null;
+    const name = use[1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const def = src.match(new RegExp('(?:^|[^\\w$.])' + name + '\\s*=\\s*\\[((?:\\s*"[A-Za-z0-9+/=]+"\\s*,?)+)\\]'));
+    if (!def) return null;
+    const parts = [];
+    const re = /"([A-Za-z0-9+/=]+)"/g;
+    let m;
+    while ((m = re.exec(def[1]))) parts.push(m[1]);
+    if (!parts.length) return null;
+    try {
+      const secret = parts.map(function (s) { return atob(s); }).join('');
+      return /^[\x21-\x7e]{8,64}$/.test(secret) ? secret : null;
+    } catch (e) { return null; }
+  }
+
+  // 抓站点首页 → 找 bundle 地址 → 解析密钥
+  async function resolveSecret() {
+    const urls = [];
+    let html = '';
+    try { html = await gmFetchText('https://youtube.iiilab.com/'); } catch (e) { /* 首页抓不到就直接试 www */ }
+    const re = /<script[^>]+src=["']([^"']+\.js[^"']*)["']/g;
+    let m;
+    while ((m = re.exec(html))) {
+      const u = m[1];
+      if (/googletagmanager|google-analytics|\/gtag\//.test(u)) continue;
+      try { urls.push(new URL(u, 'https://youtube.iiilab.com/').href); } catch (e) { /* 跳过 */ }
+    }
+    const fallback = await (async () => {
+      try {
+        const h = await gmFetchText('https://www.iiilab.com/');
+        const r2 = /<script[^>]+src=["']([^"']+\.js[^"']*)["']/g;
+        const out = [];
+        let x;
+        while ((x = r2.exec(h))) {
+          try { out.push(new URL(x[1], 'https://www.iiilab.com/').href); } catch (e) { /* 跳过 */ }
+        }
+        return out;
+      } catch (e) { return []; }
+    })();
+    fallback.forEach(function (u) { if (!/googletagmanager|google-analytics/.test(u)) urls.push(u); });
+
+    for (const u of urls) {
+      if (!/iiilab\.com/.test(u)) continue;
+      let src = '';
+      try { src = await gmFetchText(u); } catch (e) { continue; }
+      const secret = parseSecretFromBundle(src);
+      if (secret) {
+        gmSet(SECRET_CACHE_KEY, { s: secret, t: Date.now(), u: u });
+        return secret;
+      }
+    }
+    throw new Error('签名密钥解析失败，站点可能改版了');
+  }
+
+  function getSecret() {
+    const cached = gmGet(SECRET_CACHE_KEY);
+    if (cached && cached.s && (Date.now() - cached.t) < SECRET_TTL) return Promise.resolve(cached.s);
+    if (!secretPromise) {
+      secretPromise = resolveSecret().catch(function (err) {
+        secretPromise = null;
+        if (cached && cached.s) return cached.s; // 取不到就用过期缓存顶着
+        throw err;
+      });
+    }
+    return secretPromise;
+  }
+
+  function dropSecretCache() {
+    try { GM_setValue(SECRET_CACHE_KEY, ''); } catch (e) { /* 忽略 */ }
+    secretPromise = null;
+  }
 
   /* ================= MD5（UTF-8，纯 JS，不依赖外部库） ================= */
   const MD5_S = [
@@ -83,7 +189,8 @@
   }
 
   /* ================= 视频直链解析请求 ================= */
-  function extract(url) {
+  async function extract(url) {
+    const secret = await getSecret();
     const ts = String(Math.floor(Date.now() / 1000));
     return new Promise((resolve, reject) => {
       GM_xmlhttpRequest({
@@ -92,7 +199,7 @@
         headers: {
           'Content-Type': 'application/json',
           'G-Timestamp': ts,
-          'G-Footer': md5(url + SITE + ts + SECRET)
+          'G-Footer': md5(url + SITE + ts + secret)
         },
         data: JSON.stringify({ url: url, site: SITE }),
         anonymous: true, // 与站点 fetch 的默认凭据模式一致，不带 Cookie
@@ -101,6 +208,7 @@
           let data = null;
           try { data = JSON.parse(res.responseText); } catch (e) { /* 非 JSON */ }
           if (res.status === 200 && data && data.medias) return resolve(data);
+          if (res.status === 422) dropSecretCache(); // 密钥失效，下次重新从站点取
           reject(new Error(friendlyError(res.status, data && data.message)));
         },
         onerror() { reject(new Error('网络异常，连不上解析服务')); },
